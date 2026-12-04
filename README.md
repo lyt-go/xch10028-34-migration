@@ -75,3 +75,46 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 样包关系迁移（土样/测年存量 → 记录级样包）
+
+迁移能力独立于通用模块数据：旧土样、测年记录仍保存在 `modules` 表且**只读不改**，
+迁移另用记录级表（`sample_packages`、`dating_submissions`、`lab_acceptances`、
+`migration_ledger`、`migration_meta`），见 `backend/app/migration_store.py`。
+
+### 关键规则
+
+- **旧档保留**：生效前的样品记录 `id`、旧查询字段（`样品编号`/`送检样品`）原样保留，
+  迁移前后 `modules` 表 JSON 逐字节一致；旧编号查询始终可用。
+- **对照凭据**：每条旧土样换写为一个记录级样包，签发稳定凭据 `migration_ref`
+  （`MAP-SAMP-<旧id>`），新样包号 `PKG-<旧id>`。
+- **版本状态机**：`legacy → enabling → enabled`，可 `pause`（暂停，恢复原格式服务）、
+  `rollback`（回切），每次切换写入 `migration_ledger` 留痕；`activate` 记录生效时间。
+- **两处测年接口凭凭据关联**：
+  - 保管员送检 `POST /api/sample-package-migration/submissions`；
+  - 实验室受理 `POST /api/sample-package-migration/acceptances`（先签实物，再关联凭据）。
+- **不重复送检**：同一实际样包已有在途送检、或已被实验室签收的，再次送检被拦截；
+  同一送检号超时补报幂等，不产生新的在途送检。
+- **未知回执不算通过**：凭据无法对应旧档的受理只登记为「待核」，绝不算检测通过，
+  且不影响其旧编号查询。
+- **签收校对**：`POST /api/sample-package-migration/reconcile` 核出新旧格式同一签收，
+  并在 `next_step` 指明下一步该凭哪份回执（`LAB-xxxx`/送检号）办理确认。
+- **暂停/回切可回溯**：`POST /api/sample-package-migration/trace-acceptance`
+  在暂停或回切后仍能找回原签收情况。
+
+### 典型流程（旧版页面 SAMP-999 / 实验室 LAB-999）
+
+1. 保管员在旧版土样页面递交 `SAMP-999`（迁移未启用，送检暂无凭据，登记席只看到超时）；
+2. 实验室先签实物 `LAB-999`（凭据可对照样包，但不自动关联无凭据的旧送检）；
+3. 启用迁移换写样包关系，保管员从旧版页面按**同一送检号**补报并带上 `migration_ref`；
+4. `reconcile` 核出 `LAB-999` 与送检号 `SAMP-999` 同一签收，`next_step` 指引凭 `LAB-999` 确认年代。
+
+前端入口：导航「样包关系迁移」（`/sample_package_migration`）。
+
+### 测试
+
+```bash
+make test-migration
+# 或
+cd backend && .venv/bin/python -I tests/e2e_sample_package_migration.py
+```

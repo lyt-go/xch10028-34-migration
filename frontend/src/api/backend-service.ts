@@ -87,3 +87,84 @@ export function fetchRestorationProgress() {
     '/api/restoration-progress',
   )
 }
+
+// ---- 样包关系迁移 ----
+
+const MIGRATION_BASE = '/api/sample-package-migration'
+
+export type MigrationStatus = {
+  ok: boolean
+  state: string
+  effective_at: string
+  packages: number
+  submissions: number
+  acceptances: number
+  ledger: { id: number; action: string; from_state: string; to_state: string; acted_at: string; note: string }[]
+}
+
+async function migrationPost<T>(path: string, body: Record<string, unknown> = {}): Promise<T> {
+  const response = await request(`${MIGRATION_BASE}${path}`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  })
+  if (!response.ok) {
+    const detail = await response.json().catch(() => ({ detail: '迁移接口调用失败' }))
+    throw new Error(detail.detail ?? '迁移接口调用失败')
+  }
+  return (await response.json()) as T
+}
+
+export function fetchMigrationStatus(): Promise<MigrationStatus> {
+  return fetchJson<MigrationStatus>(`${MIGRATION_BASE}/status`)
+}
+
+export function enableMigration() {
+  return migrationPost<Record<string, unknown>>('/enable')
+}
+
+export function activateMigration() {
+  return migrationPost<Record<string, unknown>>('/activate')
+}
+
+export function pauseMigration(note = '') {
+  return migrationPost<Record<string, unknown>>('/pause', { note })
+}
+
+export function rollbackMigration(note = '') {
+  return migrationPost<Record<string, unknown>>('/rollback', { note })
+}
+
+export function lookupMigrationRef(legacy_sample_code: string) {
+  return migrationPost<Record<string, any>>('/lookup-ref', { legacy_sample_code })
+}
+
+export function submitDatingSubmission(payload: {
+  submit_no: string
+  legacy_sample_code: string
+  migration_ref?: string
+  channel?: string
+  note?: string
+}) {
+  return migrationPost<Record<string, any>>('/submissions', payload)
+}
+
+export function acceptSamplePackage(payload: {
+  lab_no: string
+  migration_ref?: string
+  legacy_sample_code?: string
+  note?: string
+}) {
+  return migrationPost<Record<string, any>>('/acceptances', payload)
+}
+
+export function reconcileSamplePackage(payload: {
+  legacy_sample_code?: string
+  lab_no?: string
+  migration_ref?: string
+}) {
+  return migrationPost<Record<string, any>>('/reconcile', payload)
+}
+
+export function traceAcceptance(payload: { lab_no?: string; legacy_sample_code?: string }) {
+  return migrationPost<Record<string, any>>('/trace-acceptance', payload)
+}
